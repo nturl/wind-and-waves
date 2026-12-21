@@ -1,13 +1,14 @@
-// Run: node --test   (Node 22.15+). No network: fetch, Gemini and React are stubbed.
+// Run: node --test   (Node 22.15+). No network: axios, fetch, Gemini and React are stubbed.
 import { registerHooks, createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
-import { test } from "node:test";
+import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
 const ts = createRequire(import.meta.url)("typescript");
 const root = new URL("../", import.meta.url);
 
 const STUBS = {
+  axios: "export default { get: (...a) => globalThis.__get(...a) };",
   // Just enough React to call a component as a function and run its hooks.
   react: `export const useState = (v) => globalThis.__hooks.useState(v);
     export const useRef = (v) => globalThis.__hooks.useRef(v);
@@ -44,6 +45,11 @@ registerHooks({
     return { format: "module", source: outputText, shortCircuit: true };
   },
 });
+
+globalThis.__get = async (url) => { throw new Error(`unexpected request: ${url}`); };
+const upstream = (handler) => { globalThis.__get = async (url, opts) => ({ data: handler(url, opts?.params ?? {}) }); };
+const clock = (iso) => mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
+afterEach(() => mock.timers.reset());
 
 const PR_SPOT = { id: "t", name: "Test", location: "PR", lat: 18.4, lon: -66.0, region: "PR", type: "kite" };
 
@@ -137,4 +143,30 @@ test("the chat box cannot hold a message the chat route would refuse", async () 
   nodes(panel.render({ spots: [] })).find((n) => n?.type === "button").props.onClick();
   const input = nodes(panel.render({ spots: [] })).find((n) => n?.type === "input");
   assert.equal(input.props.maxLength, LIMITS.messageChars);
+});
+
+// Fresh readings for every spot the app knows about.
+const everySpot = (url, params) => {
+  if (url.includes("ndbc")) return ndbcFile(ndbcRow(new Date().toISOString()));
+  if (url.includes("weather.gov")) return noaaObs(20, new Date().toISOString());
+  const item = url.includes("marine")
+    ? { utc_offset_seconds: -18000, hourly: { time: labels("2026-12-21", 48), wave_height: Array(48).fill(1), wave_period: Array(48).fill(7), wave_direction: Array(48).fill(180) } }
+    : MODEL_NOW;
+  return String(params.latitude).includes(",") ? String(params.latitude).split(",").map(() => item) : item;
+};
+
+test("D6: a caller's forged spot data does not become the verdicts other visitors get", async (t) => {
+  process.env.GEMINI_API_KEY = "test";
+  t.after(() => { delete process.env.GEMINI_API_KEY; });
+  clock("2026-12-21T22:50:00Z");
+  upstream(everySpot);
+  const { POST } = await import("@/app/api/ai/conditions/route");
+  const post = (body) => POST(new Request("http://test/api/ai/conditions", { method: "POST", body: JSON.stringify(body) })).then((r) => r.json());
+
+  await post([{ id: "forged", name: "forged", region: "NY", wind: { avg: 99 } }]);
+  const next = await post([]);
+  assert.equal(next.cached, true);
+  assert.ok(next.verdicts.length > 1);
+  assert.ok(!next.verdicts.some((v) => v.spotId === "forged"));
+  assert.ok(next.verdicts.some((v) => v.spotId === "topsail" && v.avg === 13));
 });

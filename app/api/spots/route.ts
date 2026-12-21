@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { SPOTS } from "@/lib/spots";
-import { fetchSpot, fetchOpenMeteoBatch } from "@/lib/wind";
+import { fetchAllSpots } from "@/lib/wind";
 
 // Force per-request execution. Without this, Next.js statically prerenders this
 // parameterless GET at build time and Vercel serves that frozen snapshot forever
@@ -28,23 +28,7 @@ export async function GET() {
     return windJson(cache.data, true, cache.ts);
   }
 
-  const stationSpots = SPOTS.filter((s) => s.noaa || s.buoy);
-  const omSpots      = SPOTS.filter((s) => !s.noaa && !s.buoy);
-
-  // Station fetches and the Open-Meteo model batch are independent — run them
-  // concurrently. fetchSpot never rejects (it catches internally); the batch
-  // falls back to nulls so one upstream outage can't sink the whole response.
-  const [stationResults, omWinds] = await Promise.all([
-    Promise.all(stationSpots.map(fetchSpot)),
-    fetchOpenMeteoBatch(omSpots).catch((err) => {
-      console.error("Open-Meteo batch error:", (err as Error).message);
-      return omSpots.map(() => null);
-    }),
-  ]);
-  const omResults = omSpots.map((s, i) => ({ ...s, wind: omWinds[i] ?? null }));
-
-  const byId  = new Map([...stationResults, ...omResults].map((r) => [r.id, r]));
-  const results = SPOTS.map((s) => byId.get(s.id) ?? { ...s, wind: null });
+  const results = await fetchAllSpots(SPOTS);
 
   cache = { data: results, ts: Date.now() };
   return windJson(results, false, cache.ts);
