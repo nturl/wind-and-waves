@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 
+process.env.TZ = "UTC"; // what Vercel runs in
+
 const ts = createRequire(import.meta.url)("typescript");
 const root = new URL("../", import.meta.url);
 
@@ -146,6 +148,14 @@ test("the chat box cannot hold a message the chat route would refuse", async () 
 });
 
 // Fresh readings for every spot the app knows about.
+const labels = (day, n) => Array.from({ length: n }, (_, i) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + i * 3_600_000).toISOString().slice(0, 16));
+const ndbcRow = (iso, { wspd = "5.0", wvht = "MM", dpd = "MM" } = {}) =>
+  `${iso.slice(0, 4)} ${iso.slice(5, 7)} ${iso.slice(8, 10)} ${iso.slice(11, 13)} ${iso.slice(14, 16)} 270 ${wspd} 7.0 ${wvht} ${dpd} MM MM 1015.0 10.0 MM MM MM MM MM`;
+const ndbcFile = (...rows) => ["#YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD", "#yr  mo dy hr mn degT m/s  m/s     m   sec", ...rows, ""].join("\n");
+const noaaObs = (speed, timestamp) => ({ properties: { timestamp, windSpeed: { value: speed, unitCode: "wmoUnit:km_h-1" }, windGust: { value: null }, windDirection: { value: speed == null ? null : 80 } } });
+const MODEL_NOW = { utc_offset_seconds: -18000, current: { time: "2026-12-21T17:45", wind_speed_10m: 13, wind_gusts_10m: 16, wind_direction_10m: 80 } };
+
 const everySpot = (url, params) => {
   if (url.includes("ndbc")) return ndbcFile(ndbcRow(new Date().toISOString()));
   if (url.includes("weather.gov")) return noaaObs(20, new Date().toISOString());
@@ -169,4 +179,22 @@ test("D6: a caller's forged spot data does not become the verdicts other visitor
   assert.ok(next.verdicts.length > 1);
   assert.ok(!next.verdicts.some((v) => v.spotId === "forged"));
   assert.ok(next.verdicts.some((v) => v.spotId === "topsail" && v.avg === 13));
+});
+
+test("D6: while Gemini is failing, repeat POSTs do not refetch every station", async (t) => {
+  process.env.GEMINI_API_KEY = "test";
+  globalThis.__geminiDown = true;
+  const realError = console.error;
+  console.error = () => {};
+  t.after(() => { delete process.env.GEMINI_API_KEY; delete globalThis.__geminiDown; console.error = realError; });
+  clock("2026-12-22T01:00:00Z"); // past the verdict cache from the test above
+  let requests = 0;
+  upstream((url, params) => { requests++; return everySpot(url, params); });
+  const { POST } = await import("@/app/api/ai/conditions/route");
+
+  assert.equal((await POST(new Request("http://test/api/ai/conditions", { method: "POST" }))).status, 500);
+  const first = requests;
+  assert.ok(first > 0);
+  assert.equal((await POST(new Request("http://test/api/ai/conditions", { method: "POST" }))).status, 500);
+  assert.equal(requests, first);
 });
