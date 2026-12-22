@@ -41,6 +41,7 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
   const [forecastTab, setForecastTab]     = useState<"24h" | "7d">("24h");
   const [kiteRec, setKiteRec]             = useState<{ recommended: string; range: string; reasoning: string; safetyNote?: string } | null>(null);
   const [kiteLoading, setKiteLoading]     = useState(false);
+  const [kiteFailed, setKiteFailed]       = useState(false);
 
   const wind        = spot.wind;
   const avg         = wind?.avg ?? null;
@@ -52,6 +53,7 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
     e.stopPropagation();
     if (!userProfile || avg == null || kiteLoading) return;
     setKiteLoading(true);
+    setKiteFailed(false);
     try {
       const res = await fetch("/api/ai/kite-size", {
         method:  "POST",
@@ -65,7 +67,10 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
         }),
       });
       const data = await res.json();
-      if (!data.error) setKiteRec(data);
+      if (!res.ok || data.error) setKiteFailed(true);
+      else setKiteRec(data);
+    } catch {
+      setKiteFailed(true);
     } finally {
       setKiteLoading(false);
     }
@@ -204,7 +209,7 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
       {/* ── Kite size rec (personalized) ── */}
       {selected && userProfile && avg != null && (
         <div style={{ marginTop: 10 }}>
-          {!kiteRec ? (
+          {!kiteRec ? (<>
             <button
               onClick={handleKiteRec}
               disabled={kiteLoading}
@@ -220,7 +225,12 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
             >
               {kiteLoading ? "⟳ Getting your kite rec…" : "✦ What kite should I fly?"}
             </button>
-          ) : (
+            {kiteFailed && (
+              <div role="status" style={{ fontSize: 11, color: C.mute, marginTop: 6 }}>
+                Couldn't get a kite size just now. Try again in a moment.
+              </div>
+            )}
+          </>) : (
             <div style={{
               padding: "10px 12px",
               background: "rgba(255,176,0,0.04)",

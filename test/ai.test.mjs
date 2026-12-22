@@ -1,0 +1,130 @@
+// Run: node --test   (Node 22.15+). No network: fetch, Gemini and React are stubbed.
+import { registerHooks, createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+
+const ts = createRequire(import.meta.url)("typescript");
+const root = new URL("../", import.meta.url);
+
+const STUBS = {
+  // Just enough React to call a component as a function and run its hooks.
+  react: `export const useState = (v) => globalThis.__hooks.useState(v);
+    export const useRef = (v) => globalThis.__hooks.useRef(v);
+    export const useEffect = (f) => globalThis.__hooks.useEffect(f);`,
+  "react/jsx-runtime": `export const jsx = (type, props) => ({ type, props });
+    export const jsxs = jsx; export const Fragment = "fragment";`,
+  "next/server": "export const NextResponse = { json: (data, init) => Response.json(data, init) };",
+  "@/lib/gemini": `export const analyzeConditions = async (spots) => {
+      if (globalThis.__geminiDown) throw new Error("API key not valid");
+      return spots.map((s) => ({ spotId: s.id, avg: s.wind?.avg }));
+    };
+    export const getRegionalSummaries = async () => [];
+    export const chat = async () => "ok"; export const recommendKiteSize = async () => ({});`,
+};
+
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (Object.hasOwn(STUBS, spec)) return { url: `stub:${spec}`, shortCircuit: true };
+    const base = spec.startsWith("@/") ? new URL(spec.slice(2), root)
+      : spec.startsWith(".") && /\.tsx?$/.test(ctx.parentURL ?? "") ? new URL(spec, ctx.parentURL) : null;
+    if (base) {
+      for (const ext of [".ts", ".tsx"]) {
+        if (existsSync(new URL(base.href + ext))) return { url: base.href + ext, shortCircuit: true };
+      }
+    }
+    return next(spec, ctx);
+  },
+  load(url, ctx, next) {
+    if (url.startsWith("stub:")) return { format: "module", source: STUBS[url.slice(5)], shortCircuit: true };
+    if (!/\.tsx?$/.test(url)) return next(url, ctx);
+    const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+    });
+    return { format: "module", source: outputText, shortCircuit: true };
+  },
+});
+
+const PR_SPOT = { id: "t", name: "Test", location: "PR", lat: 18.4, lon: -66.0, region: "PR", type: "kite" };
+
+// Calls a component like React would, keeping hook state between renders.
+function mount(Component) {
+  const slots = [];
+  let i = 0;
+  const effects = [];
+  const slot = (make) => { const k = i++; if (!(k in slots)) slots[k] = make(); return [slots[k], k]; };
+  globalThis.__hooks = {
+    useState(init) {
+      const [value, k] = slot(() => (typeof init === "function" ? init() : init));
+      return [value, (next) => { slots[k] = typeof next === "function" ? next(slots[k]) : next; }];
+    },
+    useRef: (init) => slot(() => ({ current: init }))[0],
+    useEffect: (fn) => { effects.push(fn); },
+  };
+  return { effects, render(props) { i = 0; effects.length = 0; return Component(props); } };
+}
+const nodes = (n) => Array.isArray(n) ? n.flatMap(nodes) : n && typeof n === "object" ? [n, ...nodes(n.props?.children)] : [n];
+const text = (n) => nodes(n).filter((x) => typeof x === "string" || typeof x === "number").join("");
+
+// The real lib/gemini.ts and Google SDK, with Google's HTTP endpoint stubbed.
+async function askGemini(t, reply, run) {
+  process.env.GEMINI_API_KEY = "test";
+  const realFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push({ url: String(url), body: JSON.parse(init.body) });
+    return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: reply }] }, finishReason: "STOP" }] });
+  };
+  t.after(() => { globalThis.fetch = realFetch; delete process.env.GEMINI_API_KEY; });
+  await run(await import("../lib/gemini.ts"));
+  return sent;
+}
+
+test("D4/D5: every Gemini call uses a current model and caps its output", async (t) => {
+  const spots = [{ id: "a", name: "A", region: "NC", type: "kite", wind: { avg: 15, gust: 18, directionText: "E" } }];
+  const sent = await askGemini(t, "[]", async (g) => {
+    await g.analyzeConditions(spots);
+    await g.getRegionalSummaries(spots);
+    await g.recommendKiteSize(180, 75, 15, 18, "A");
+    await g.chat([{ role: "user", content: "hi" }], spots);
+  });
+  assert.equal(sent.length, 4);
+  for (const { url, body } of sent) {
+    assert.doesNotMatch(url, /gemini-2\./); // Google shut 2.0 Flash down on 2026-06-01
+    assert.ok(body.generationConfig?.maxOutputTokens > 0, "output is capped");
+  }
+});
+
+test("D5: a caller over the limit gets 429 from each AI route", async (t) => {
+  process.env.GEMINI_API_KEY = "test";
+  t.after(() => { delete process.env.GEMINI_API_KEY; });
+  const { LIMITS, rateLimited } = await import("@/lib/aiGuard");
+  for (let n = 0; n < LIMITS.requestsPerWindow; n++) rateLimited("7.7.7.7");
+  for (const route of ["chat", "conditions", "kite-size"]) {
+    const { POST } = await import(`@/app/api/ai/${route}/route`);
+    const res = await POST(new Request("http://test/", { method: "POST", headers: { "x-forwarded-for": "7.7.7.7" }, body: "{}" }));
+    assert.equal(res.status, 429, route);
+  }
+});
+
+test("D4: a failed kite-size request says so instead of doing nothing", async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = realFetch; });
+  const { default: SpotCard } = await import("@/components/SpotCard");
+  const props = {
+    spot: { ...PR_SPOT, wind: { avg: 15, gust: null, direction: 90, directionText: "E", timestamp: null, source: "hrrr" } },
+    selected: true, onClick() {}, userProfile: { heightCm: 180, weightKg: 75 },
+  };
+  const button = (tree) => nodes(tree).find((n) => n?.type === "button" && text(n).includes("What kite"));
+  for (const failure of [
+    async () => ({ ok: false, json: async () => ({ error: "API key not valid" }) }),
+    async () => { throw new TypeError("Failed to fetch"); },
+  ]) {
+    globalThis.fetch = failure;
+    const card = mount(SpotCard);
+    await button(card.render(props)).props.onClick({ stopPropagation() {} });
+    const after = card.render(props);
+    assert.match(text(after), /Couldn't get a kite size/);
+    assert.ok(button(after), "the button is still there to retry");
+  }
+});

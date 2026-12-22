@@ -1,6 +1,13 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { SpotWithWind } from "./spots";
 
+// Google shut the Gemini 2.0 Flash models down on 2026-06-01. The cap covers the
+// model's thinking tokens too, so it sits well above the longest reply (12 verdicts).
+const MODEL = {
+  model: "gemini-3.5-flash-lite",
+  generationConfig: { maxOutputTokens: 8192 },
+};
+
 function getClient() {
   const key = process.env.GEMINI_API_KEY;
   if (!key) throw new Error("GEMINI_API_KEY is not set");
@@ -37,7 +44,7 @@ export interface SpotVerdict {
 
 export async function analyzeConditions(spots: SpotWithWind[]): Promise<SpotVerdict[]> {
   const genAI = getClient();
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+  const model = genAI.getGenerativeModel(MODEL);
 
   const liveSpots = spots.filter((s) => s.wind?.avg != null).slice(0, 12);
   if (!liveSpots.length) return [];
@@ -89,7 +96,7 @@ export interface RegionalSummary {
 
 export async function getRegionalSummaries(spots: SpotWithWind[]): Promise<RegionalSummary[]> {
   const genAI = getClient();
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+  const model = genAI.getGenerativeModel(MODEL);
 
   const byRegion = spots.reduce<Record<string, SpotWithWind[]>>((acc, s) => {
     if (s.wind?.avg != null) {
@@ -135,7 +142,7 @@ export async function chat(
   userProfile?: { heightCm: number; weightKg: number }
 ): Promise<string> {
   const genAI = getClient();
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+  const model = genAI.getGenerativeModel(MODEL);
 
   const windContext = spots
     .filter((s) => s.wind?.avg != null)
@@ -195,7 +202,7 @@ export async function recommendKiteSize(
   spotName:  string
 ): Promise<KiteRecommendation> {
   const genAI = getClient();
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-exp" });
+  const model = genAI.getGenerativeModel(MODEL);
 
   const prompt = `You are a certified kitesurfing instructor. Recommend a kite size.
 
