@@ -39,7 +39,7 @@ function sourceName(src?: string): string {
 
 export default function SpotCard({ spot, selected, onClick, verdict, userProfile }: Props) {
   const [forecastTab, setForecastTab]     = useState<"24h" | "7d">("24h");
-  const [kiteRec, setKiteRec]             = useState<{ recommended: string; range: string; reasoning: string; safetyNote?: string } | null>(null);
+  const [savedRec, setKiteRec]            = useState<{ recommended: string; range: string; reasoning: string; safetyNote?: string; askedFor: string } | null>(null);
   const [kiteLoading, setKiteLoading]     = useState(false);
   const [kiteFailed, setKiteFailed]       = useState(false);
 
@@ -48,6 +48,11 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
   const label       = getWindLabel(avg);
   const color       = getWindColor(avg);
   const regionColor = REGION_COLORS[spot.region] ?? C.ink;
+
+  // Advice holds only for the reading (as displayed, whole knots) and rider it was asked for.
+  const askingFor = [avg, wind?.gust, userProfile?.heightCm, userProfile?.weightKg]
+    .map((n) => Math.round(n ?? -1)).join("|");
+  const kiteRec = savedRec?.askedFor === askingFor ? savedRec : null;
 
   const handleKiteRec = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -68,7 +73,7 @@ export default function SpotCard({ spot, selected, onClick, verdict, userProfile
       });
       const data = await res.json();
       if (!res.ok || data.error) setKiteFailed(true);
-      else setKiteRec(data);
+      else setKiteRec({ ...data, askedFor: askingFor });
     } catch {
       setKiteFailed(true);
     } finally {

@@ -198,3 +198,23 @@ test("D6: while Gemini is failing, repeat POSTs do not refetch every station", a
   assert.equal((await POST(new Request("http://test/api/ai/conditions", { method: "POST" }))).status, 500);
   assert.equal(requests, first);
 });
+
+test("D12: kite-size advice goes away when the wind changes", async (t) => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ recommended: "12m", range: "10-14m", reasoning: "r" }) });
+  t.after(() => { globalThis.fetch = realFetch; });
+
+  const { default: SpotCard } = await import("@/components/SpotCard");
+  const card = mount(SpotCard);
+  const props = (avg, weightKg = 75) => ({
+    spot: { ...PR_SPOT, wind: { avg, gust: null, direction: 90, directionText: "E", timestamp: null, source: "hrrr" } },
+    selected: true, onClick() {}, userProfile: { heightCm: 180, weightKg },
+  });
+
+  const ask = nodes(card.render(props(15))).find((n) => n?.type === "button" && text(n).includes("What kite"));
+  await ask.props.onClick({ stopPropagation() {} });
+  assert.match(text(card.render(props(15))), /12m/);
+  assert.match(text(card.render(props(15.3))), /12m/); // same reading on screen
+  assert.doesNotMatch(text(card.render(props(28))), /12m/);
+  assert.doesNotMatch(text(card.render(props(15, 95))), /12m/); // new rider profile
+});
