@@ -11,7 +11,7 @@ Live at [noels-wind-and-waves.vercel.app](https://noels-wind-and-waves.vercel.ap
 - **Live-vs-model gap badge**: for mainland US kite spots, [lib/wind.ts](lib/wind.ts) fetches both NOAA's 3km HRRR model and the coarser global ECMWF model and flags any spot where they disagree by 5kt or more — this gap is the whole reason the app exists (a global-model app can show near-zero wind at a spot that HRRR and reality both show is firing).
 - **Surf conditions**: wave height, period, and direction from the Open-Meteo Marine API in each spot's map popup, tagged groundswell (≥7s period) or wind slop (4–6s).
 - **Animated wind-flow map**: [app/api/windfield/route.ts](app/api/windfield/route.ts) serves two live wind-velocity grids (a 1° regional grid and an 8° whole-earth grid) that [components/KiteMap.tsx](components/KiteMap.tsx) renders as flowing particles, swapping grids by zoom level.
-- **AI features** (Gemini 2.0 Flash, [lib/gemini.ts](lib/gemini.ts)): a regional conditions summary, per-spot condition analysis, a kite-size recommendation, and a chat coach. Gated behind `GEMINI_API_KEY` — see Limits below.
+- **AI features** (Gemini 3.5 Flash-Lite, [lib/gemini.ts](lib/gemini.ts)): a regional conditions summary, per-spot condition analysis, a kite-size recommendation, and a chat coach. Gated behind `GEMINI_API_KEY` — see Limits below.
 - **Installable PWA**: a "Get the app" button in the header opens an install sheet ([components/InstallSheet.tsx](components/InstallSheet.tsx)) — a one-tap native prompt on Chrome/Edge, a manual Add-to-Home-Screen walkthrough on iOS Safari (which never fires the native prompt).
 
 ## How it works

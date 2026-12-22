@@ -365,6 +365,27 @@ export async function fetchSpot(spot: Spot): Promise<SpotWithWind> {
   }
 }
 
+// One live reading for every spot: station spots one by one, the rest in one
+// model batch, run concurrently. fetchSpot never rejects (it catches
+// internally); the batch falls back to nulls so one upstream outage can't sink
+// the whole list.
+export async function fetchAllSpots(spots: Spot[]): Promise<SpotWithWind[]> {
+  const stationSpots = spots.filter((s) => s.noaa || s.buoy);
+  const omSpots      = spots.filter((s) => !s.noaa && !s.buoy);
+
+  const [stationResults, omWinds] = await Promise.all([
+    Promise.all(stationSpots.map(fetchSpot)),
+    fetchOpenMeteoBatch(omSpots).catch((err) => {
+      console.error("Open-Meteo batch error:", (err as Error).message);
+      return omSpots.map(() => null);
+    }),
+  ]);
+  const omResults = omSpots.map((s, i) => ({ ...s, wind: omWinds[i] ?? null }));
+
+  const byId = new Map([...stationResults, ...omResults].map((r) => [r.id, r]));
+  return spots.map((s) => byId.get(s.id) ?? { ...s, wind: null });
+}
+
 // ── Forecast (hourly + daily) ────────────────────────────────────────────
 // One upstream call returns BOTH hourly and daily, but the two forecast routes
 // each call this and discard half — so expanding a spot card fetched the same
