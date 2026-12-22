@@ -128,3 +128,13 @@ test("D4: a failed kite-size request says so instead of doing nothing", async (t
     assert.ok(button(after), "the button is still there to retry");
   }
 });
+
+test("the chat box cannot hold a message the chat route would refuse", async () => {
+  // A refused message stays in the history the panel resends, so every later turn would fail too.
+  const { LIMITS } = await import("@/lib/aiGuard");
+  const { default: GeminiChat } = await import("@/components/GeminiChat");
+  const panel = mount(GeminiChat);
+  nodes(panel.render({ spots: [] })).find((n) => n?.type === "button").props.onClick();
+  const input = nodes(panel.render({ spots: [] })).find((n) => n?.type === "input");
+  assert.equal(input.props.maxLength, LIMITS.messageChars);
+});

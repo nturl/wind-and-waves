@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import { SpotWithWind } from "@/lib/spots";
 import { ChatMessage } from "@/lib/gemini";
+import { LIMITS } from "@/lib/aiGuard";
 
 interface Props {
   spots:        SpotWithWind[];
@@ -223,6 +224,7 @@ export default function GeminiChat({ spots, userProfile }: Props) {
               ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              maxLength={LIMITS.messageChars}
               onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && send(input)}
               placeholder="Ask about conditions..."
               disabled={loading}
